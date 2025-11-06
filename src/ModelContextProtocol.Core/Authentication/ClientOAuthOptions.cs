@@ -53,6 +53,20 @@ public sealed class ClientOAuthOptions
     public AuthorizationRedirectDelegate? AuthorizationRedirectDelegate { get; set; }
 
     /// <summary>
+    /// Gets or sets the provider used to obtain authorization tokens for authenticated requests.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This delegate is responsible for acquiring and refreshing access tokens as needed.
+    /// If not specified, it won't be used and the client will fall back to use the AuthorizationRedirectDelegate
+    /// </para>
+    /// <para>
+    /// Abstract class must be implemented to provide token acquisition logic, such as using refresh tokens or credentials.
+    /// </para>
+    /// </remarks>
+    public AuthorizationTokenProvider? TokenProvider { get; set; }
+
+    /// <summary>
     /// Gets or sets the authorization server selector function.
     /// </summary>
     /// <remarks>

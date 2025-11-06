@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+
 #if NET9_0_OR_GREATER
 using System.Buffers.Text;
 #endif
@@ -30,6 +31,7 @@ internal sealed partial class ClientOAuthProvider
     private readonly IDictionary<string, string> _additionalAuthorizationParameters;
     private readonly Func<IReadOnlyList<Uri>, Uri?> _authServerSelector;
     private readonly AuthorizationRedirectDelegate _authorizationRedirectDelegate;
+    private readonly AuthorizationTokenProvider? _authorizationTokenProvider;
 
     // _dcrClientName, _dcrClientUri, _dcrInitialAccessToken and _dcrResponseDelegate are used for dynamic client registration (RFC 7591)
     private readonly string? _dcrClientName;
@@ -80,6 +82,7 @@ internal sealed partial class ClientOAuthProvider
 
         // Set up authorization URL handler (use default if not provided)
         _authorizationRedirectDelegate = options.AuthorizationRedirectDelegate ?? DefaultAuthorizationUrlHandler;
+        _authorizationTokenProvider = options.TokenProvider;
 
         _dcrClientName = options.DynamicClientRegistration?.ClientName;
         _dcrClientUri = options.DynamicClientRegistration?.ClientUri;
@@ -147,8 +150,21 @@ internal sealed partial class ClientOAuthProvider
         // Try to refresh the token if we have a refresh token
         if (_token?.RefreshToken != null && _authServerMetadata != null)
         {
-            var newToken = await RefreshTokenAsync(_token.RefreshToken, resourceUri, _authServerMetadata, cancellationToken).ConfigureAwait(false);
+            var newToken = _authorizationTokenProvider is not null
+                ? await _authorizationTokenProvider.RefreshToken(_token, _scopes ?? [], cancellationToken).ConfigureAwait(false)
+                : await RefreshTokenAsync(_token.RefreshToken, resourceUri, _authServerMetadata, cancellationToken).ConfigureAwait(false);
             if (newToken != null)
+            {
+                _token = newToken;
+                return _token.AccessToken;
+            }
+        }
+
+        // If we have a tokenProvider, we don't have to wait for a 401 to get a new token
+        if (_authorizationTokenProvider is not null)
+        {
+            var newToken = await _authorizationTokenProvider.GetToken(_scopes ?? [], cancellationToken).ConfigureAwait(false);
+            if (newToken is not null)
             {
                 _token = newToken;
                 return _token.AccessToken;
@@ -193,6 +209,17 @@ internal sealed partial class ClientOAuthProvider
         HttpResponseMessage response,
         CancellationToken cancellationToken)
     {
+        // If a TokenProvider is set, use it to get the token directly
+        if (_authorizationTokenProvider is not null)
+        {
+            var directToken = await _authorizationTokenProvider.GetToken(_scopes ?? [], cancellationToken).ConfigureAwait(false);
+            if (directToken is not null)
+            {
+                _token = directToken;
+                return;
+            }
+        }
+
         // Get available authorization servers from the 401 response
         var protectedResourceMetadata = await ExtractProtectedResourceMetadata(response, _serverUrl, cancellationToken).ConfigureAwait(false);
         var availableAuthorizationServers = protectedResourceMetadata.AuthorizationServers;
